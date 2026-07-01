@@ -2,154 +2,140 @@ import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { Manual } from '../types';
 
-export async function exportToPdf(manual: Manual, _previewElement: HTMLElement): Promise<void> {
-  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const pageW = pdf.internal.pageSize.getWidth();
-  const pageH = pdf.internal.pageSize.getHeight();
-  const margin = 15;
-  const contentW = pageW - margin * 2;
-  let curY = margin;
+/**
+ * ブラウザのフォントレンダリングをそのままキャプチャしてPDF化。
+ * jsPDFのテキスト描画を使わないため日本語文字化けなし。
+ */
+export async function exportToPdf(manual: Manual): Promise<void> {
+  // A4 横幅をpxで再現（96dpi換算: 210mm ≒ 794px）
+  const A4_WIDTH_PX = 794;
+  const PADDING = 40;
 
-  // ---- タイトル ----
-  pdf.setFontSize(18);
-  pdf.setFont('helvetica', 'bold');
-  pdf.text(manual.title, margin, curY);
-  curY += 8;
+  const container = document.createElement('div');
+  container.style.cssText = [
+    'position:fixed',
+    'left:-9999px',
+    'top:0',
+    `width:${A4_WIDTH_PX}px`,
+    'background:#ffffff',
+    `padding:${PADDING}px`,
+    'box-sizing:border-box',
+    'font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif',
+    'color:#1a1a1a',
+    'font-size:14px',
+    'line-height:1.6',
+  ].join(';');
 
-  pdf.setFontSize(10);
-  pdf.setFont('helvetica', 'normal');
-  pdf.setTextColor(100);
-  pdf.text(
-    `カテゴリ: ${manual.category}　作成日: ${manual.createdAt.slice(0, 10)}`,
-    margin,
-    curY
-  );
-  curY += 6;
-
-  if (manual.description) {
-    pdf.setTextColor(60);
-    pdf.setFontSize(11);
-    const descLines = pdf.splitTextToSize(manual.description, contentW);
-    pdf.text(descLines, margin, curY);
-    curY += descLines.length * 5 + 4;
-  }
-
-  pdf.setTextColor(0);
+  // ---- ヘッダー ----
+  const headerHtml = `
+    <div style="border-bottom:3px solid #2563eb;padding-bottom:16px;margin-bottom:28px;">
+      <h1 style="font-size:22px;font-weight:bold;margin:0 0 6px 0;color:#1e3a5f;">
+        ${escHtml(manual.title)}
+      </h1>
+      <p style="font-size:11px;color:#666;margin:0;">
+        カテゴリ: ${escHtml(manual.category)}　作成日: ${manual.createdAt.slice(0, 10)}
+      </p>
+      ${manual.description
+        ? `<p style="font-size:13px;color:#444;margin:10px 0 0 0;white-space:pre-wrap;">${escHtml(manual.description)}</p>`
+        : ''}
+    </div>
+  `;
 
   // ---- ステップ ----
-  for (const step of manual.steps) {
-    if (curY + 40 > pageH - margin) {
-      pdf.addPage();
-      curY = margin;
-    }
-
-    // ステップタイトル
-    pdf.setFillColor(232, 240, 254);
-    pdf.rect(margin, curY, contentW, 8, 'F');
-    pdf.setFontSize(12);
-    pdf.setFont('helvetica', 'bold');
+  const stepsHtml = manual.steps.map((step) => {
     const label = step.title
-      ? `Step ${step.order}: ${step.title}`
-      : `Step ${step.order}`;
-    pdf.text(label, margin + 2, curY + 5.5);
-    curY += 10;
+      ? `ステップ ${step.order}: ${escHtml(step.title)}`
+      : `ステップ ${step.order}`;
 
-    // スクリーンショット
-    if (step.screenshot) {
-      // 画像サイズ計算
-      const maxImgW = contentW * 0.65;
-      const maxImgH = 80;
+    return `
+      <div style="margin-bottom:28px;">
+        <div style="
+          background:#e8f0fe;
+          border-left:4px solid #2563eb;
+          padding:6px 14px;
+          margin-bottom:14px;
+          border-radius:0 4px 4px 0;
+        ">
+          <span style="font-size:14px;font-weight:bold;color:#1e3a5f;">${label}</span>
+        </div>
+        <div style="display:flex;gap:16px;align-items:flex-start;">
+          ${step.screenshot
+            ? `<div style="flex:0 0 auto;max-width:58%;">
+                <img src="${step.screenshot}"
+                  style="max-width:100%;height:auto;border:1px solid #e5e7eb;border-radius:4px;display:block;" />
+               </div>`
+            : ''}
+          ${step.description
+            ? `<div style="flex:1;font-size:13px;line-height:1.75;color:#333;white-space:pre-wrap;word-break:break-all;">
+                ${escHtml(step.description)}
+               </div>`
+            : ''}
+        </div>
+      </div>
+    `;
+  }).join('');
 
-      // 仮のimgで縦横比取得
-      await new Promise<void>((resolve) => {
-        const img = new Image();
-        img.onload = () => {
-          const ratio = img.height / img.width;
-          let imgW = maxImgW;
-          let imgH = imgW * ratio;
-          if (imgH > maxImgH) {
-            imgH = maxImgH;
-            imgW = imgH / ratio;
-          }
+  container.innerHTML = headerHtml + stepsHtml;
+  document.body.appendChild(container);
 
-          if (curY + imgH + 4 > pageH - margin) {
-            pdf.addPage();
-            curY = margin;
-          }
+  // 画像のロード完了を待つ
+  const imgs = Array.from(container.querySelectorAll('img'));
+  await Promise.all(
+    imgs.map(
+      (img) =>
+        new Promise<void>((resolve) => {
+          if (img.complete) { resolve(); return; }
+          img.onload = () => resolve();
+          img.onerror = () => resolve();
+        })
+    )
+  );
 
-          const ext = step.screenshot!.startsWith('data:image/png') ? 'PNG' : 'JPEG';
-          pdf.addImage(step.screenshot!, ext, margin, curY, imgW, imgH);
+  try {
+    const canvas = await html2canvas(container, {
+      scale: 2,
+      useCORS: true,
+      allowTaint: true,
+      backgroundColor: '#ffffff',
+      width: A4_WIDTH_PX,
+      windowWidth: A4_WIDTH_PX + PADDING * 2,
+    });
 
-          // 説明文（画像の右側または下側）
-          const descX = margin + imgW + 4;
-          const descW = contentW - imgW - 4;
-          if (descW > 20 && step.description) {
-            pdf.setFontSize(10);
-            pdf.setFont('helvetica', 'normal');
-            const lines = pdf.splitTextToSize(step.description, descW);
-            pdf.text(lines, descX, curY + 5);
-          }
+    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const pageW = pdf.internal.pageSize.getWidth();   // 210mm
+    const pageH = pdf.internal.pageSize.getHeight();  // 297mm
 
-          curY += imgH + 6;
+    // canvas全体をA4幅に収める
+    const imgW = pageW;
+    const imgH = (canvas.height / canvas.width) * pageW;
+    const imgData = canvas.toDataURL('image/png');
 
-          if (descW <= 20 && step.description) {
-            pdf.setFontSize(10);
-            pdf.setFont('helvetica', 'normal');
-            const lines = pdf.splitTextToSize(step.description, contentW);
-            if (curY + lines.length * 5 > pageH - margin) {
-              pdf.addPage();
-              curY = margin;
-            }
-            pdf.text(lines, margin, curY);
-            curY += lines.length * 5 + 4;
-          }
+    let heightLeft = imgH;
+    let position = 0;
 
-          resolve();
-        };
-        img.src = step.screenshot!;
-      });
-    } else if (step.description) {
-      pdf.setFontSize(10);
-      pdf.setFont('helvetica', 'normal');
-      const lines = pdf.splitTextToSize(step.description, contentW);
-      if (curY + lines.length * 5 > pageH - margin) {
-        pdf.addPage();
-        curY = margin;
-      }
-      pdf.text(lines, margin, curY);
-      curY += lines.length * 5 + 4;
-    }
-
-    curY += 6; // ステップ間隔
-  }
-
-  pdf.save(`${manual.title}_マニュアル.pdf`);
-}
-
-// html2canvas ベースのPDF出力（代替）
-export async function exportToPdfFromDom(
-  manual: Manual,
-  element: HTMLElement
-): Promise<void> {
-  const canvas = await html2canvas(element, { scale: 2, useCORS: true });
-  const imgData = canvas.toDataURL('image/png');
-  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const pageW = pdf.internal.pageSize.getWidth();
-  const pageH = pdf.internal.pageSize.getHeight();
-  const imgW = pageW;
-  const imgH = (canvas.height * pageW) / canvas.width;
-  let heightLeft = imgH;
-  let position = 0;
-
-  pdf.addImage(imgData, 'PNG', 0, position, imgW, imgH);
-  heightLeft -= pageH;
-
-  while (heightLeft > 0) {
-    position -= pageH;
-    pdf.addPage();
     pdf.addImage(imgData, 'PNG', 0, position, imgW, imgH);
     heightLeft -= pageH;
-  }
 
-  pdf.save(`${manual.title}_マニュアル.pdf`);
+    while (heightLeft > 0) {
+      position -= pageH;
+      pdf.addPage();
+      pdf.addImage(imgData, 'PNG', 0, position, imgW, imgH);
+      heightLeft -= pageH;
+    }
+
+    pdf.save(`${manual.title}_マニュアル.pdf`);
+  } finally {
+    document.body.removeChild(container);
+  }
+}
+
+// 後方互換のため同じ関数をエクスポート
+export const exportToPdfFromDom = exportToPdf;
+
+function escHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }

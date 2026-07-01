@@ -3,6 +3,8 @@ import { Manual } from '../types';
 
 export async function exportToExcel(manual: Manual): Promise<void> {
   const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'マニュアル作成システム';
+  workbook.created = new Date();
   const sheet = workbook.addWorksheet('マニュアル');
 
   // ---- ヘッダー ----
@@ -28,14 +30,14 @@ export async function exportToExcel(manual: Manual): Promise<void> {
     sheet.getRow(3).height = 24;
   }
 
-  // 列幅設定
-  sheet.getColumn('A').width = 60; // 画像列
-  sheet.getColumn('B').width = 50; // 説明列
+  // 列幅設定（文字数単位）
+  sheet.getColumn('A').width = 55;
+  sheet.getColumn('B').width = 50;
 
   let rowIndex = manual.description ? 5 : 4;
 
   for (const step of manual.steps) {
-    // ステップ番号タイトル行
+    // ステップタイトル行
     const titleRow = sheet.getRow(rowIndex);
     sheet.mergeCells(`A${rowIndex}:B${rowIndex}`);
     const stepTitleCell = sheet.getCell(`A${rowIndex}`);
@@ -52,32 +54,32 @@ export async function exportToExcel(manual: Manual): Promise<void> {
     titleRow.height = 22;
     rowIndex++;
 
-    // 画像行
     const imgRowStart = rowIndex;
-    const IMG_ROW_HEIGHT = 150; // px → Excel行高さ(pt換算)
 
     if (step.screenshot) {
-      // base64 → Buffer
+      // base64文字列をそのまま渡す（ArrayBufferへの変換不要）
       const base64Data = step.screenshot.replace(/^data:image\/\w+;base64,/, '');
       const extension = step.screenshot.startsWith('data:image/png') ? 'png' : 'jpeg';
-      const binaryStr = atob(base64Data);
-      const bytes = new Uint8Array(binaryStr.length);
-      for (let i = 0; i < binaryStr.length; i++) {
-        bytes[i] = binaryStr.charCodeAt(i);
-      }
-      const imgBuffer = bytes.buffer as ArrayBuffer;
+
+      // 画像の実寸を取得してセル高さを計算
+      const { w, h } = await getImageSize(step.screenshot);
+      // A列幅 ≒ 55 * 7px = 385px に収まる高さ
+      const colWidthPx = 385;
+      const scaledH = (h / w) * colWidthPx;
+      // Excel行高さ: 1pt = 1.333px
+      const rowHeightPt = Math.min(scaledH / 1.333, 300);
+
+      sheet.getRow(imgRowStart).height = rowHeightPt;
 
       const imageId = workbook.addImage({
-        buffer: imgBuffer,
+        base64: base64Data,
         extension,
       });
 
-      // 行高さ設定（1pt ≒ 0.75px → EMUで指定するため行高px指定）
-      sheet.getRow(imgRowStart).height = IMG_ROW_HEIGHT * 0.75;
-
+      // tl=左上セル位置(0-indexed)、ext=表示サイズ(px)
       sheet.addImage(imageId, {
         tl: { col: 0, row: imgRowStart - 1 } as ExcelJS.Anchor,
-        br: { col: 1, row: imgRowStart } as ExcelJS.Anchor,
+        ext: { width: colWidthPx, height: scaledH > 400 ? 400 : scaledH },
         editAs: 'oneCell',
       });
     } else {
@@ -86,19 +88,16 @@ export async function exportToExcel(manual: Manual): Promise<void> {
       sheet.getCell(`A${imgRowStart}`).font = { italic: true, color: { argb: 'FF999999' } };
     }
 
-    // 説明列
+    // 説明文（B列）
     const descCell = sheet.getCell(`B${imgRowStart}`);
     descCell.value = step.description;
     descCell.alignment = { wrapText: true, vertical: 'top' };
     descCell.font = { size: 11 };
 
     rowIndex = imgRowStart + 1;
-
-    // 区切り空行
-    rowIndex++;
+    rowIndex++; // 区切り空行
   }
 
-  // ダウンロード
   const buffer = await workbook.xlsx.writeBuffer();
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -108,5 +107,14 @@ export async function exportToExcel(manual: Manual): Promise<void> {
   a.href = url;
   a.download = `${manual.title}_マニュアル.xlsx`;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function getImageSize(src: string): Promise<{ w: number; h: number }> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+    img.onerror = () => resolve({ w: 400, h: 300 });
+    img.src = src;
+  });
 }

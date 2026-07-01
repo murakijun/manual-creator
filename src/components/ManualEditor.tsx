@@ -1,4 +1,3 @@
-import { useRef } from 'react';
 import { Manual, ManualStep, CATEGORIES } from '../types';
 import StepCard from './StepCard';
 import ExportPanel from './ExportPanel';
@@ -21,7 +20,6 @@ function newStep(order: number): ManualStep {
 }
 
 export default function ManualEditor({ manual, onChange, onSave, onBack }: Props) {
-  const previewRef = useRef<HTMLDivElement>(null);
 
   const setField = <K extends keyof Manual>(key: K, value: Manual[K]) => {
     onChange({ ...manual, [key]: value, updatedAt: new Date().toISOString() });
@@ -71,7 +69,7 @@ export default function ManualEditor({ manual, onChange, onSave, onBack }: Props
             一覧に戻る
           </button>
           <div className="flex items-center gap-3">
-            <ExportPanel manual={manual} previewRef={previewRef} />
+            <ExportPanel manual={manual} />
             <button
               onClick={onSave}
               className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium"
@@ -83,7 +81,7 @@ export default function ManualEditor({ manual, onChange, onSave, onBack }: Props
         </div>
       </div>
 
-      <div className="max-w-5xl mx-auto px-4 py-6" ref={previewRef}>
+      <div className="max-w-5xl mx-auto px-4 py-6">
         {/* マニュアル基本情報 */}
         <div className="bg-white border border-gray-200 rounded-lg p-5 mb-6 shadow-sm">
           <h2 className="text-sm font-semibold text-gray-500 mb-3">マニュアル情報</h2>
