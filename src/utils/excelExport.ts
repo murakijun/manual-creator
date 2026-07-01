@@ -1,30 +1,25 @@
 import ExcelJS from 'exceljs';
 import { Manual } from '../types';
 
-// 画像1枚が占める行数
 const IMG_ROWS = 15;
-// 1行あたりの高さ (pt)
 const ROW_HEIGHT_PT = 15;
 
-export async function exportToExcel(manual: Manual): Promise<void> {
-  const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'マニュアル作成システム';
-  workbook.created = new Date();
+/** 1枚のシートにマニュアル内容を書き込む共通ロジック */
+async function fillSheet(
+  workbook: ExcelJS.Workbook,
+  sheet: ExcelJS.Worksheet,
+  manual: Manual
+): Promise<void> {
+  sheet.getColumn('A').width = 52;
+  sheet.getColumn('B').width = 45;
 
-  const sheet = workbook.addWorksheet('マニュアル');
-
-  // ---- 列幅 ----
-  sheet.getColumn('A').width = 52; // 画像列
-  sheet.getColumn('B').width = 45; // 説明列
-
-  // ---- ヘッダー ----
+  // ヘッダー
   sheet.mergeCells('A1:B1');
   const titleCell = sheet.getCell('A1');
   titleCell.value = manual.title;
-  titleCell.font = { bold: true, size: 16 };
+  titleCell.font = { bold: true, size: 16, color: { argb: 'FFFFFFFF' } };
   titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
   titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A5F' } };
-  titleCell.font = { bold: true, size: 16, color: { argb: 'FFFFFFFF' } };
   sheet.getRow(1).height = 32;
 
   sheet.mergeCells('A2:B2');
@@ -43,9 +38,7 @@ export async function exportToExcel(manual: Manual): Promise<void> {
 
   let rowIndex = manual.description ? 5 : 4;
 
-  // ---- ステップ ----
   for (const step of manual.steps) {
-    // ステップタイトル行
     sheet.mergeCells(`A${rowIndex}:B${rowIndex}`);
     const stepTitle = sheet.getCell(`A${rowIndex}`);
     stepTitle.value = step.title
@@ -60,7 +53,6 @@ export async function exportToExcel(manual: Manual): Promise<void> {
     const imgRowStart = rowIndex;
     const imgRowEnd = rowIndex + IMG_ROWS - 1;
 
-    // 行高さをすべて設定
     for (let r = imgRowStart; r <= imgRowEnd; r++) {
       sheet.getRow(r).height = ROW_HEIGHT_PT;
     }
@@ -68,38 +60,79 @@ export async function exportToExcel(manual: Manual): Promise<void> {
     if (step.screenshot) {
       const base64Data = step.screenshot.replace(/^data:image\/\w+;base64,/, '');
       const extension = step.screenshot.startsWith('data:image/png') ? 'png' : 'jpeg';
-
       const imageId = workbook.addImage({ base64: base64Data, extension });
-
-      // 文字列範囲で画像を配置（Anchorオブジェクト不要・最も互換性が高い）
       sheet.addImage(imageId, `A${imgRowStart}:A${imgRowEnd}`);
     } else {
       sheet.getCell(`A${imgRowStart}`).value = '（スクリーンショットなし）';
-      sheet.getCell(`A${imgRowStart}`).font = {
-        italic: true,
-        color: { argb: 'FF999999' },
-      };
+      sheet.getCell(`A${imgRowStart}`).font = { italic: true, color: { argb: 'FF999999' } };
     }
 
-    // 説明文：B列を IMG_ROWS 分マージして縦に表示
     sheet.mergeCells(`B${imgRowStart}:B${imgRowEnd}`);
     const descCell = sheet.getCell(`B${imgRowStart}`);
     descCell.value = step.description || '';
     descCell.alignment = { wrapText: true, vertical: 'top', indent: 1 };
     descCell.font = { size: 11 };
 
-    rowIndex = imgRowEnd + 2; // 1行空けて次ステップへ
+    rowIndex = imgRowEnd + 2;
   }
+}
 
-  // ---- ダウンロード ----
-  const buffer = await workbook.xlsx.writeBuffer();
+/** Excelシート名に使えない文字を除去し31文字以内に収める */
+function toSheetName(title: string, usedNames: Set<string>): string {
+  let name = (title || '無題').replace(/[\\\/\*\?\:\[\]]/g, '_').slice(0, 31);
+  if (!usedNames.has(name)) {
+    usedNames.add(name);
+    return name;
+  }
+  for (let i = 2; i < 1000; i++) {
+    const suffix = `(${i})`;
+    const candidate = name.slice(0, 31 - suffix.length) + suffix;
+    if (!usedNames.has(candidate)) {
+      usedNames.add(candidate);
+      return candidate;
+    }
+  }
+  return name;
+}
+
+function downloadBuffer(buffer: ExcelJS.Buffer, filename: string): void {
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${manual.title}_マニュアル.xlsx`;
+  a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 単体マニュアルを Excel 出力 */
+export async function exportToExcel(manual: Manual): Promise<void> {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'マニュアル作成システム';
+  workbook.created = new Date();
+
+  const sheet = workbook.addWorksheet('マニュアル');
+  await fillSheet(workbook, sheet, manual);
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  downloadBuffer(buffer, `${manual.title}_マニュアル.xlsx`);
+}
+
+/** 複数マニュアルを 1 ファイル・シート別で Excel 出力 */
+export async function exportMultipleToExcel(manuals: Manual[], filename: string): Promise<void> {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'マニュアル作成システム';
+  workbook.created = new Date();
+
+  const usedNames = new Set<string>();
+  for (const manual of manuals) {
+    const sheetName = toSheetName(manual.title, usedNames);
+    const sheet = workbook.addWorksheet(sheetName);
+    await fillSheet(workbook, sheet, manual);
+  }
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  downloadBuffer(buffer, filename);
 }
