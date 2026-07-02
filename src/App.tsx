@@ -88,6 +88,7 @@ export default function App() {
       onEdit={handleEdit}
       onDelete={handleDelete}
       onDuplicate={handleDuplicate}
+      onImported={() => setManuals(loadManuals())}
     />
   );
 }
