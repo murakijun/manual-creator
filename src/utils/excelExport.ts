@@ -1,12 +1,13 @@
 import ExcelJS from 'exceljs';
 import { Manual } from '../types';
 
-// 列A の幅（Excel単位）と近似ピクセル幅
-const COL_A_UNITS = 75;
-const COL_A_PX = COL_A_UNITS * 7.5; // ≈ 562px
-const COL_B_UNITS = 42;
-const MAX_IMG_H_PX = 500; // 画像の最大表示高さ
-const PT_PER_PX = 0.75;   // 1px = 0.75pt (96dpi換算)
+// 画像の表示幅（px固定）— Excel列幅とは独立して管理
+const IMG_DISPLAY_W = 500; // 画像を配置する幅(px)
+const IMG_MAX_H     = 550; // 高さの上限(px)
+const COL_A_UNITS   = 68;  // 列A幅 ≈ IMG_DISPLAY_W px に合わせる
+const COL_B_UNITS   = 42;
+// Excel行高さ換算: 1pt = 96/72 px ≈ 1.333px → 1px ≈ 0.75pt
+const PX_TO_PT = 0.75;
 
 /** 画像の自然サイズを取得 */
 function getImageSize(src: string): Promise<{ w: number; h: number }> {
@@ -69,22 +70,26 @@ async function fillSheet(
     const imgRow = rowIndex;
 
     if (step.screenshot) {
-      // 画像の実サイズを取得してアスペクト比を維持した行高を計算
       const { w: imgW, h: imgH } = await getImageSize(step.screenshot);
-      const displayH_px = Math.min(
-        Math.round((imgH / imgW) * COL_A_PX),
-        MAX_IMG_H_PX
-      );
-      const rowHeightPt = Math.max(20, Math.round(displayH_px * PT_PER_PX));
 
-      sheet.getRow(imgRow).height = rowHeightPt;
+      // アスペクト比を保ったまま表示サイズを計算（幅固定・高さを比率で決定）
+      const displayW = IMG_DISPLAY_W;
+      const displayH = Math.min(Math.round((imgH / imgW) * displayW), IMG_MAX_H);
+
+      // 行高をピクセルから pt に換算してセット
+      sheet.getRow(imgRow).height = Math.round(displayH * PX_TO_PT);
 
       const base64Data = step.screenshot.replace(/^data:image\/\w+;base64,/, '');
       const extension = step.screenshot.startsWith('data:image/png') ? 'png' : 'jpeg';
       const imageId = workbook.addImage({ base64: base64Data, extension });
 
-      // 単一行のセル範囲に画像を配置（行高がアスペクト比に合っているので縦横比が保たれる）
-      sheet.addImage(imageId, `A${imgRow}:A${imgRow}`);
+      // ext でピクセルサイズを直接指定 → セル幅/高に引き伸ばされず縦横比が完全に保たれる
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      sheet.addImage(imageId, {
+        tl: { col: 0, row: imgRow - 1 } as any,
+        ext: { width: displayW, height: displayH },
+        editAs: 'oneCell',
+      } as any);
     } else {
       sheet.getRow(imgRow).height = 20;
       sheet.getCell(`A${imgRow}`).value = '（スクリーンショットなし）';
