@@ -36,7 +36,7 @@ export async function exportToPdf(manual: Manual): Promise<void> {
         カテゴリ: ${escHtml(manual.category)}　作成日: ${manual.createdAt.slice(0, 10)}
       </p>
       ${manual.description
-        ? `<p style="font-size:13px;color:#444;margin:10px 0 0 0;white-space:pre-wrap;">${escHtml(manual.description)}</p>`
+        ? `<p style="font-size:13px;color:#444;margin:10px 0 0 0;white-space:pre-wrap;">${escHtml(manual.description.trim())}</p>`
         : ''}
     </div>
   `;
@@ -66,9 +66,7 @@ export async function exportToPdf(manual: Manual): Promise<void> {
                </div>`
             : ''}
           ${step.description
-            ? `<div style="flex:1;font-size:13px;line-height:1.75;color:#333;white-space:pre-wrap;word-break:break-all;">
-                ${escHtml(step.description)}
-               </div>`
+            ? `<div style="flex:1;font-size:13px;line-height:1.75;color:#333;white-space:pre-wrap;overflow-wrap:break-word;">${escHtml(step.description.trim())}</div>`
             : ''}
         </div>
       </div>

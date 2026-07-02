@@ -10,50 +10,46 @@ interface Props {
   onBack: () => void;
 }
 
-function newStep(order: number): ManualStep {
-  return {
-    id: crypto.randomUUID(),
-    order,
-    title: '',
-    description: '',
-  };
+function newStep(): ManualStep {
+  return { id: crypto.randomUUID(), order: 0, title: '', description: '' };
+}
+
+function reorder(steps: ManualStep[]): ManualStep[] {
+  return steps.map((s, i) => ({ ...s, order: i + 1 }));
 }
 
 export default function ManualEditor({ manual, onChange, onSave, onBack }: Props) {
+  const update = (steps: ManualStep[]) =>
+    onChange({ ...manual, steps: reorder(steps), updatedAt: new Date().toISOString() });
 
-  const setField = <K extends keyof Manual>(key: K, value: Manual[K]) => {
+  const setField = <K extends keyof Manual>(key: K, value: Manual[K]) =>
     onChange({ ...manual, [key]: value, updatedAt: new Date().toISOString() });
+
+  /** afterIndex の後ろにステップを挿入（省略時は末尾） */
+  const insertStep = (afterIndex?: number) => {
+    const s = [...manual.steps];
+    if (afterIndex === undefined) {
+      s.push(newStep());
+    } else {
+      s.splice(afterIndex + 1, 0, newStep());
+    }
+    update(s);
   };
 
-  const addStep = () => {
-    const steps = [
-      ...manual.steps,
-      newStep(manual.steps.length + 1),
-    ];
-    onChange({ ...manual, steps, updatedAt: new Date().toISOString() });
-  };
+  const updateStep = (id: string, updated: ManualStep) =>
+    update(manual.steps.map((s) => (s.id === id ? updated : s)));
 
-  const updateStep = (id: string, updated: ManualStep) => {
-    const steps = manual.steps.map((s) => (s.id === id ? updated : s));
-    onChange({ ...manual, steps, updatedAt: new Date().toISOString() });
-  };
-
-  const deleteStep = (id: string) => {
-    const steps = manual.steps
-      .filter((s) => s.id !== id)
-      .map((s, i) => ({ ...s, order: i + 1 }));
-    onChange({ ...manual, steps, updatedAt: new Date().toISOString() });
-  };
+  const deleteStep = (id: string) =>
+    update(manual.steps.filter((s) => s.id !== id));
 
   const moveStep = (id: string, dir: 'up' | 'down') => {
-    const steps = [...manual.steps];
-    const idx = steps.findIndex((s) => s.id === id);
+    const s = [...manual.steps];
+    const idx = s.findIndex((x) => x.id === id);
     if (dir === 'up' && idx === 0) return;
-    if (dir === 'down' && idx === steps.length - 1) return;
-    const swapIdx = dir === 'up' ? idx - 1 : idx + 1;
-    [steps[idx], steps[swapIdx]] = [steps[swapIdx], steps[idx]];
-    const reordered = steps.map((s, i) => ({ ...s, order: i + 1 }));
-    onChange({ ...manual, steps: reordered, updatedAt: new Date().toISOString() });
+    if (dir === 'down' && idx === s.length - 1) return;
+    const swap = dir === 'up' ? idx - 1 : idx + 1;
+    [s[idx], s[swap]] = [s[swap], s[idx]];
+    update(s);
   };
 
   return (
@@ -124,35 +120,49 @@ export default function ManualEditor({ manual, onChange, onSave, onBack }: Props
         </div>
 
         {/* ステップ一覧 */}
-        <div className="space-y-4">
-          {manual.steps.map((step, idx) => (
-            <StepCard
-              key={step.id}
-              step={step}
-              isFirst={idx === 0}
-              isLast={idx === manual.steps.length - 1}
-              onChange={(updated) => updateStep(step.id, updated)}
-              onDelete={() => deleteStep(step.id)}
-              onMoveUp={() => moveStep(step.id, 'up')}
-              onMoveDown={() => moveStep(step.id, 'down')}
-            />
-          ))}
-        </div>
+        {manual.steps.length === 0 ? (
+          <p className="text-center text-gray-400 text-sm mb-4">
+            「ステップを追加」ボタンで手順を追加してください
+          </p>
+        ) : (
+          <div>
+            {manual.steps.map((step, idx) => (
+              <div key={step.id}>
+                <StepCard
+                  step={step}
+                  isFirst={idx === 0}
+                  isLast={idx === manual.steps.length - 1}
+                  onChange={(updated) => updateStep(step.id, updated)}
+                  onDelete={() => deleteStep(step.id)}
+                  onMoveUp={() => moveStep(step.id, 'up')}
+                  onMoveDown={() => moveStep(step.id, 'down')}
+                />
 
-        {/* ステップ追加ボタン */}
+                {/* ステップ間の挿入ボタン */}
+                <div className="flex items-center gap-2 my-2">
+                  <div className="flex-1 border-t border-dashed border-gray-200" />
+                  <button
+                    onClick={() => insertStep(idx)}
+                    className="flex items-center gap-1 px-3 py-1 text-xs text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-full border border-dashed border-gray-300 hover:border-blue-400 transition-colors"
+                  >
+                    <Plus size={12} />
+                    ここにステップを追加
+                  </button>
+                  <div className="flex-1 border-t border-dashed border-gray-200" />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* 末尾に追加ボタン */}
         <button
-          onClick={addStep}
-          className="mt-4 w-full py-3 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 hover:border-blue-400 hover:text-blue-600 flex items-center justify-center gap-2 text-sm transition-colors"
+          onClick={() => insertStep()}
+          className="mt-2 w-full py-3 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 hover:border-blue-400 hover:text-blue-600 flex items-center justify-center gap-2 text-sm transition-colors"
         >
           <Plus size={18} />
           ステップを追加
         </button>
-
-        {manual.steps.length === 0 && (
-          <p className="text-center text-gray-400 text-sm mt-4">
-            「ステップを追加」ボタンで手順を追加してください
-          </p>
-        )}
       </div>
     </div>
   );
